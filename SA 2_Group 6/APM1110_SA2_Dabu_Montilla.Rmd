@@ -1,0 +1,691 @@
+---
+title: 'APM1110: SA#2'
+author: "Dabu, Lira Angela & Montilla, Aldwin Benidict"
+date: "`r Sys.Date()`"
+output:
+  pdf_document:
+    latex_engine: xelatex
+    toc: true
+    toc_depth: 2
+  html_document:
+    toc: true
+    toc_depth: '2'
+    df_print: paged
+geometry: margin=2cm
+mainfont: "Times New Roman"
+header-includes: \usepackage{float}
+---
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 7, fig.height = 3.8, fig.pos = "H",
+                      tidy = FALSE)
+f <- function(v, d = 4) formatC(v, format = "f", digits = d)
+```
+
+
+### Load the Dataset from abalone
+
+```{r load_data}
+library(tidyverse)   # readr, dplyr, tidyr, ggplot2
+library(knitr)       # kable() makes neat tables in the PDF
+
+# Relative path: the data file is in the "DATA files" subfolder
+# next to this .Rmd file
+abalone <- read_csv(
+  "DATA files/abalone.data",
+  col_names = c("Sex", "Length", "Diameter", "Height",
+                "Whole", "Shucked", "Viscera", "Shell", "Rings"),
+  show_col_types = FALSE
+)
+```
+
+# Part I. Dataset Exploration and Preparation
+
+
+### 1. Identify and describe your chosen dataset, including its original source, context, and relevant variables.
+
+```{r part1_1}
+# Table of variables for the report
+variable_info <- tibble(
+  Variable    = c("Sex", "Length", "Diameter", "Height", "Whole",
+                  "Shucked", "Viscera", "Shell", "Rings"),
+  Description = c("Male, Female or Infant",
+                  "Longest shell measurement",
+                  "Measurement perpendicular to length",
+                  "Height with meat in shell",
+                  "Weight of whole abalone",
+                  "Weight of meat",
+                  "Gut weight (after bleeding)",
+                  "Shell weight after drying",
+                  "Number of rings (age = Rings + 1.5 years)"),
+  Type        = c("Nominal", rep("Continuous", 7), "Discrete (count)"),
+  Unit        = c("-", "mm", "mm", "mm", "grams", "grams", "grams",
+                  "grams", "-")
+)
+kable(variable_info, caption = "Variables in the Abalone dataset")
+```
+
+### 2. Identify at least three variables that can be treated as random variables. Define their notation and measurement scales.
+
+```{r part1_2}
+random_vars <- tibble(
+  `Random variable` = c("Number of rings", "Shell length", "Whole weight"),
+  Notation          = c("X", "L", "W"),
+  Type              = c("Discrete", "Continuous", "Continuous"),
+  `Measurement scale` = c("Ratio", "Ratio", "Ratio"),
+  Support           = c("{1, 2, 3, ...}", "L > 0", "W > 0")
+)
+kable(random_vars, caption = "Random variables used in the analysis")
+
+# Sex is categorical (nominal scale); it is used later as a
+# conditioning variable.
+```
+
+X = Rings: discrete, ratio scale.
+
+L = Length: continuous, ratio scale.
+
+W = Whole weight: continuous, ratio scale.
+
+Sex is categorical (nominal) and is used later as a conditioning variable.
+
+### 3.Perform the necessary data preparation, including checking missing observations, duplicates, and unusual values
+
+```{r part1_3}
+glimpse(abalone)                 # structure and variable types
+
+# (a) Missing observations
+colSums(is.na(abalone))          # NAs per column (expect all 0)
+
+# (b) Duplicates
+sum(duplicated(abalone))         # number of duplicate rows (expect 0)
+
+# (c) Unusual values
+summary(abalone)                 # look at the min and max of each variable
+
+# Impossible rows: height of 0, or shell heavier than the whole animal
+suspicious <- abalone %>% filter(Height == 0 | Shell > Whole)
+suspicious                       # describe these in the report
+
+# Clean: remove the impossible rows, and label Sex
+n_before <- nrow(abalone)
+abalone <- abalone %>%
+  filter(Height > 0, Shell <= Whole) %>%
+  mutate(Sex = factor(Sex, levels = c("M", "F", "I"),
+                      labels = c("Male", "Female", "Infant")))
+N <- nrow(abalone)
+c(rows_before = n_before, rows_removed = n_before - N, rows_after = N)
+```
+
+No missing values and no duplicate rows were found.
+
+Two rows were removed as clear recording errors:
+  one had Height = 0
+  one had Shell weight (0.3505) greater than Whole weight (0.134)
+  
+Both were Infants. The final sample is N = 4,175, so 0.05% of the data was removed and the effect on results is negligible.
+
+Height has an extreme maximum of 1.13, about 24 standard deviations above its mean of 0.14. It looks like an entry error. Height isn't one of our analysis variables, so it was flagged but not removed.
+
+### 4. Present appropriate descriptive statistics and visualizations to familiarize the reader with the variables.
+
+```{r part1_4}
+# (a) Descriptive statistics for all numeric variables
+desc_stats <- abalone %>%
+  summarise(across(
+    where(is.numeric),
+    list(mean = mean, sd = sd, min = min, median = median, max = max),
+    .names = "{.col}_{.fn}"
+  )) %>%
+  pivot_longer(everything(),
+               names_to = c("variable", "stat"), names_sep = "_") %>%
+  pivot_wider(names_from = stat, values_from = value)
+kable(desc_stats, digits = 3, caption = "Descriptive statistics")
+
+# Counts and proportions of Sex
+sex_table <- abalone %>% count(Sex) %>% mutate(proportion = n / sum(n))
+kable(sex_table, digits = 3, caption = "Distribution of Sex")
+
+# (b) Visualizations
+# Histograms of the three chosen random variables
+abalone %>%
+  select(Rings, Length, Whole) %>%
+  pivot_longer(everything(), names_to = "variable", values_to = "value") %>%
+  ggplot(aes(x = value)) +
+  geom_histogram(bins = 30, fill = "steelblue", color = "white") +
+  facet_wrap(~ variable, scales = "free") +
+  labs(title = "Distributions of Rings, Length and Whole weight",
+       x = "Value", y = "Count")
+
+# Bar chart of Sex
+ggplot(abalone, aes(x = Sex)) +
+  geom_bar(fill = "steelblue") +
+  labs(title = "Number of abalone by Sex", x = "Sex", y = "Count")
+
+# Boxplots to spot unusual values
+abalone %>%
+  select(Rings, Length, Whole) %>%
+  pivot_longer(everything(), names_to = "variable", values_to = "value") %>%
+  ggplot(aes(y = value)) +
+  geom_boxplot(fill = "lightblue") +
+  facet_wrap(~ variable, scales = "free") +
+  labs(title = "Boxplots of Rings, Length and Whole weight")
+```
+
+Rings is right-skewed (mean 9.94 > median 9). Most abalone are middle-aged, with a long tail of older ones up to 29 rings. The average of 9.94 rings corresponds to about 11.4 years.
+
+Length is left-skewed (mean 0.524 < median 0.545). There are fewer very small abalone than moderately large ones.
+
+Whole weight is moderately right-skewed, with a few very heavy abalone (maximum 2.83 against a mean of 0.83). It is also the most variable of the three relative to its mean (SD approximately 59% of the mean).
+
+Sex is fairly balanced: Male 36.6%, Infant 32.1%, Female 31.3%. No category dominates the sample.
+
+
+# Part II. Functions of Random Variables
+
+Using an appropriate quantitative variable from the data earlier. 
+
+### 1. Define a random variable *X* and construct its empirical distribution using the observed data.
+
+```{r part2_1}
+library(tidyverse)
+library(knitr)
+
+
+x <- abalone$Rings               # X = number of rings (discrete)
+
+# Empirical PMF: proportion of abalone at each ring count
+pmf_x <- tibble(x = x) %>%
+  count(x) %>%                   # how many abalone for each value of x
+  mutate(p = n / sum(n))         # divide by total to get probabilities
+kable(pmf_x, digits = 4, caption = "Empirical PMF of X (Rings)")
+
+sum(pmf_x$p)                     # must equal 1
+
+# Empirical CDF of X: F_X(a) = proportion of observations <= a
+Fx <- ecdf(x)
+```
+
+X is the number of rings, and its empirical PMF is the proportion of the 4,175 abalone at each ring count.
+
+Its empirical CDF is F_X(a) = (number of abalone with Rings less than or equal to a) / N.
+The PMF sums to 1, and the shape is unimodal and right-skewed (skewness +1.11), as seen in Part I.
+
+### 2. Define a meaningful transformation Y = g(X). 
+
+```{r part2_2}
+y  <- log1p(x)                   # log1p(x) computes ln(1 + x)
+Fy <- ecdf(y)                    # empirical CDF of Y
+```
+
+Y = g(X) = ln(1 + X).
+This is a strictly increasing function on x greater than or equal 0, so it never changes the ranking of the abalone. It only changes the scale.
+The "+1" keeps Y defined and nonnegative, with Y = ln 2 approximately 0.693 at the minimum of 1 ring.
+Its purpose is to compress the long right tail.
+
+### 3. Apply the Cumulative Distribution Function (CDF) approach to establish the relationship between the distribution of X and the transformed variable Y.
+
+```{r part2_3}
+# Check the identity at points between the possible values of Y
+y_check <- c(1, 2, 2.5, 3)
+cdf_check <- tibble(
+  y             = y_check,
+  F_Y_of_y      = Fy(y_check),              # directly from Y
+  F_X_of_exp_y1 = Fx(exp(y_check) - 1)      # via X at e^y - 1
+)
+kable(cdf_check, digits = 4, caption = "Check: F_Y(y) = F_X(e^y - 1)")
+```
+
+### 4. Calculate and interpret the following:
+
+```{r part2_4}
+# E[X] from the PMF
+EX  <- sum(pmf_x$x * pmf_x$p)
+
+# E[Y] = E[g(X)] by LOTUS: sum of g(x) * p(x)
+EY  <- sum(log1p(pmf_x$x) * pmf_x$p)
+
+# E[X^2]
+EX2 <- sum(pmf_x$x^2 * pmf_x$p)
+
+# Var(X) = E[X^2] - (E[X])^2
+VarX <- EX2 - EX^2
+
+# Var(Y) = E[Y^2] - (E[Y])^2, where E[Y^2] also uses LOTUS
+EY2  <- sum(log1p(pmf_x$x)^2 * pmf_x$p)
+VarY <- EY2 - EY^2
+
+results <- tibble(
+  Quantity = c("E[X]", "E[Y] = E[ln(1+X)] (LOTUS)", "E[X^2]",
+               "Var(X)", "Var(Y)"),
+  Value    = c(EX, EY, EX2, VarX, VarY)
+)
+kable(results, digits = 4, caption = "Moments of X and Y")
+
+# Sanity checks
+mean(y)                          # should match E[Y] from LOTUS
+log1p(EX)                        # ln(1 + E[X]); NOT equal to E[Y]
+                                 # (E[g(X)] is not g(E[X]); this is Jensen's inequality)
+var(x) * (N - 1) / N             # R's var() rescaled; should match Var(X)
+```
+
+Interpretation:
+
+E[X] = 9.935: the average abalone has about 9.9 rings, or about 11.4 years old (Rings + 1.5).
+
+E[X^(2)] = 109.10: this is the second moment, about the origin. It isn't a spread on its own, but it is needed for the variance.
+
+Var(X) = 10.393: ring counts typically vary about 3.2 rings from the mean. This is a population variance (divides by N), so it is slightly smaller than R's var() output, which divides by N − 1.
+
+E[Y] = 2.351: this is the average on the log scale. It corresponds to e^2.351 − 1 approximately 9.5 rings, slightly less than the mean of 9.9.
+
+LOTUS vs Jensen's inequality: ln(1 + E[X]) = 2.392, which is not equal to E[Y] = 2.351. In general E[g(X)] ≠ g(E[X]). Because ln is concave, Jensen's inequality gives E[ln(1+X)] less than or equal to ln(1+E[X]), which the numbers satisfy (2.351 < 2.392).
+
+Var(Y) = 0.082 vs Var(X) = 10.393: the variance fell sharply because the log compresses the scale. The two variances are in different units, so you shouldn't conclude that Y is "less variable" in any absolute sense.
+
+LOTUS lets you find E[g(X)] directly from the PMF of X, without deriving the distribution of Y first. The result matches mean(y), which is a good check.
+
+### 5. Construct an empirical Moment Generating Function (MGF)
+
+```{r part2_5}
+# M_X(t) = (1/n) * sum of exp(t * x_i)
+mgf <- function(t) mean(exp(t * x))
+
+t_vals <- c(-0.2, -0.1, 0, 0.1, 0.2)
+mgf_table <- tibble(t = t_vals, M_hat = sapply(t_vals, mgf))
+kable(mgf_table, digits = 4, caption = "Empirical MGF at selected t")
+# M(0) must equal 1
+```
+
+M_hat(0) = 1 always, because exp(0) = 1 for every observation. 
+
+M_hat(t) increases with t, because Rings are all positive. For t < 0 the values shrink toward 0, and for t > 0 they grow fast. A larger t puts heavy weight on the high-ring abalone. 
+
+Theoretical link to moments: M'(t) = E[X * exp(t * X)] and M''(t) = E[X^2 * exp(t * X)], so at t = 0, M'(0) = E[X] and M''(0) = E[X^2]. 
+
+```{r part2_5_2}
+# Derivatives at t = 0 by finite differences (small step h)
+h <- 0.001
+M1 <- (mgf(h) - mgf(-h)) / (2 * h)              # approximates M'(0)  = E[X]
+M2 <- (mgf(h) - 2 * mgf(0) + mgf(-h)) / h^2     # approximates M''(0) = E[X^2]
+
+deriv_check <- tibble(
+  Quantity   = c("M'(0) vs E[X]", "M''(0) vs E[X^2]"),
+  From_MGF   = c(M1, M2),
+  From_PMF   = c(EX, EX2)
+)
+kable(deriv_check, digits = 4, caption = "MGF derivatives at 0 vs moments")
+```
+
+The small gap comes from the finite step h = 0.001, not from an error in the identity.
+
+Graph interpretation (original vs transformed)
+
+X (Rings): right-skewed, centered near 9 to 10, with a long tail to 29 (skewness +1.11).
+
+Y = ln(1 + X): much more symmetric (skewness about −0.06), centered near 2.35, with a range of about 0.69 to 3.4.
+
+The log transform pulls in the long right tail and brings the distribution closer to a bell shape. This is a common reason to use a log transformation.
+
+### Presentation of graphs comparing the original and transformed distributions
+
+
+```{r part2_presentation}
+both <- tibble(
+  value    = c(x, y),
+  variable = rep(c("X = Rings", "Y = ln(1 + X)"), each = N)
+)
+
+# Histograms
+ggplot(both, aes(x = value)) +
+  geom_histogram(bins = 25, fill = "steelblue", color = "white") +
+  facet_wrap(~ variable, scales = "free") +
+  labs(title = "Original (X) and transformed (Y) distributions",
+       x = "Value", y = "Count")
+
+# Empirical CDFs
+ggplot(both, aes(x = value, color = variable)) +
+  stat_ecdf(linewidth = 1) +
+  facet_wrap(~ variable, scales = "free_x") +
+  labs(title = "Empirical CDFs of X and Y",
+       x = "Value", y = "Cumulative probability") +
+  theme(legend.position = "none")
+
+```
+
+
+# Part III. Joint and Marginal Distributions
+
+Select two quantitative variables from your dataset. For the Abalone dataset, you may use Length and Whole Weight.
+
+### 1. Divide each variable into three categories (e.g., low, medium, and high) using appropriate quantile-based cutoffs. Clearly report the category boundaries.
+
+```{r paart3_1}
+library(tidyverse)
+library(knitr)
+
+
+probs <- c(0, 1/3, 2/3, 1)       # min, 33rd percentile, 67th percentile, max
+
+len_cut <- quantile(abalone$Length, probs)   # boundaries for Length
+whl_cut <- quantile(abalone$Whole,  probs)   # boundaries for Whole weight
+
+# Boundary table to REPORT in the write-up
+cutoffs <- tibble(
+  Boundary = c("Minimum", "33rd percentile", "67th percentile", "Maximum"),
+  Length   = as.numeric(len_cut),
+  Whole    = as.numeric(whl_cut)
+)
+kable(cutoffs, digits = 4, caption = "Category boundaries (Low / Medium / High)")
+```
+
+Length and Whole weight are continuous, so almost no two abalone share the same value. A joint PMF needs a countable set of outcomes, so each variable was split at its own 33rd and 67th percentiles into Low, Medium and High. Tertiles make each category hold about one third of the abalone.
+
+Low means value less than or equal the 33rd percentile, Medium means up to the 67th percentile, and High means above that.
+All values are on the dataset's scaled units (divided by 200).
+
+```{r part3_1_2}
+# Assign each abalone to a category
+abalone <- abalone %>%
+  mutate(
+    L_cat = cut(Length, breaks = len_cut, include.lowest = TRUE,
+                labels = c("Low", "Medium", "High")),
+    W_cat = cut(Whole,  breaks = whl_cut, include.lowest = TRUE,
+                labels = c("Low", "Medium", "High"))
+  )
+
+# Category sizes (each should be about N/3)
+table(abalone$L_cat)
+table(abalone$W_cat)
+```
+
+### 2. Construct the empirical joint probability mass function (joint PMF) using a two-way probability table
+
+```{r part3_2}
+counts <- table(Length = abalone$L_cat, Whole = abalone$W_cat)  # cell counts
+counts
+
+joint <- prop.table(counts)       # divide every count by N -> probabilities
+kable(round(joint, 4), caption = "Empirical joint PMF of Length and Whole categories")
+```
+
+### 3. Obtain the marginal probability distributions of both variables using the row and column sums of the joint probability table.
+
+```{r part3_3}
+p_L <- rowSums(joint)             # marginal of Length: sum across Whole categories
+p_W <- colSums(joint)             # marginal of Whole:  sum across Length categories
+p_L
+p_W
+
+# Joint table with marginals attached (good for the report)
+kable(round(addmargins(joint), 4), caption = "Joint PMF with marginal totals")
+```
+
+The marginals are all close to 1/3, as expected from tertile cutoffs. They aren't exactly 1/3 because many abalone share the same recorded value, so ties at a cutoff all fall on one side of it. For example, Length has 34.0% in Low and 32.8% in High.
+
+### 4. Verify that the joint probabilities sum to one and that the marginal probabilities are consistent with the joint distribution
+
+```{r part3_4}
+sum(joint)                        # joint probabilities sum to 1
+sum(p_L); sum(p_W)                # each marginal sums to 1
+
+# Marginals computed from the joint should equal marginals computed directly
+all.equal(as.vector(p_L), as.vector(table(abalone$L_cat) / N))   # TRUE = consistent
+all.equal(as.vector(p_W), as.vector(table(abalone$W_cat) / N))   # TRUE = consistent
+```
+
+The nine joint probabilities sum to 1.
+
+Each marginal sums to 1.
+
+The marginals computed from the joint table equal the marginals computed directly from the counts of each variable (all.equal returns TRUE). This confirms the joint table is internally consistent.
+
+
+### 5. Calculate at least one joint probability involving specified ranges of the two variables using the joint distribution or cumulative probabilities.
+
+```{r part3_5}
+# (a) From the joint table:
+#     P(Length is Low or Medium AND Whole is High)
+sum(joint[c("Low", "Medium"), "High"])
+
+# (b) A cumulative joint probability:
+#     P(Length <= Medium AND Whole <= Medium) = F(Medium, Medium)
+sum(joint[c("Low", "Medium"), c("Low", "Medium")])
+
+# (c) Directly from the raw measurements, using specified ranges:
+#     P(Length > 0.6 AND Whole > 1.0)
+mean(abalone$Length > 0.6 & abalone$Whole > 1.0)
+```
+
+### 6. Present an appropriate visualization of the joint distribution and interpret the observed pattern.
+
+```{r part3_6}
+joint_df <- as.data.frame(joint)  # columns: Length, Whole, Freq (the probability)
+
+# Heatmap: darker = higher probability
+ggplot(joint_df, aes(x = Whole, y = Length, fill = Freq)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = round(Freq, 3)), size = 5) +   # print p(x, y) in each cell
+  scale_fill_gradient(low = "white", high = "steelblue") +
+  labs(title = "Joint PMF of Length and Whole weight categories",
+       x = "Whole weight category", y = "Length category",
+       fill = "p(x, y)")
+
+# Scatterplot of the raw data with the category boundaries drawn in
+ggplot(abalone, aes(x = Length, y = Whole)) +
+  geom_point(alpha = 0.3, color = "steelblue") +
+  geom_vline(xintercept = len_cut[2:3], linetype = "dashed") +
+  geom_hline(yintercept = whl_cut[2:3], linetype = "dashed") +
+  labs(title = "Length vs Whole weight with tertile boundaries")
+
+```
+
+Heatmap: the diagonal cells (Low–Low 0.315, Medium–Medium 0.277, High–High 0.297) are by far the darkest. Together they hold 88.9 percent of the probability.
+Corners: the Low-length/High-weight and High-length/Low-weight cells are exactly 0. No abalone in the shortest third is in the heaviest third, and vice versa.
+Off-diagonal neighbors: the four cells next to the diagonal have small probabilities (0.018 to 0.036) and together hold 11.1%.
+Meaning: length and weight move together strongly. Longer abalone tend to be heavier, which is expected biologically, since bigger animals weigh more. If the two variables were independent, every cell would be near 1/9 approximately 0.111, so the observed diagonal values (about 0.28 to 0.32) are roughly 2.5 to 2.9 times larger. This is the preview of the formal independence check in Part IV C.
+
+
+Scatterplot with dashed tertile lines: the points follow a curved, upward band, with weight rising faster than length at larger sizes. The dashed lines show that most points lie in the diagonal blocks.
+
+
+# Part IV. Conditional Distributions and Stochastic Independence
+
+## A. Conditional PMFs
+
+$$p_{W\mid L}(y\mid x)=\frac{p(x,y)}{p_L(x)}, \quad p_L(x)>0.$$
+
+```{r part4_a}
+cond_W_L <- prop.table(joint, 1)     # each row sums to 1
+kable(round(cond_W_L, 4), caption = "P(Whole category | Length category)")
+cond_L_S <- prop.table(table(Sex = abalone$Sex, Length = abalone$L_cat), 1)
+kable(round(cond_L_S, 4), caption = "P(Length category | Sex)")
+```
+
+Given High length, the probability of High weight is `r f(cond_W_L["High","High"])`; given Low
+length it is `r f(cond_W_L["Low","High"])`. The weight distribution therefore shifts strongly with
+length. Given Infant, the probability of Low length is `r f(cond_L_S["Infant","Low"])`, compared
+with `r f(cond_L_S["Male","Low"])` for males and `r f(cond_L_S["Female","Low"])` for females.
+
+## B. Whole weight given Sex
+
+```{r part4_b}
+by_sex <- abalone %>% group_by(Sex) %>%
+  summarise(n = n(), mean = mean(Whole), variance = mean((Whole - mean(Whole))^2),
+            median = median(Whole))
+kable(by_sex, digits = 4, caption = "Conditional mean and variance of Whole given Sex")
+ggplot(abalone, aes(x = Whole, fill = Sex)) + geom_density(alpha = 0.4) +
+  labs(title = "Conditional densities of Whole weight given Sex", y = "Density")
+```
+
+```{r, include=FALSE}
+m <- setNames(by_sex$mean, by_sex$Sex); v <- setNames(by_sex$variance, by_sex$Sex)
+```
+
+The conditional means are `r f(m["Female"])` (female), `r f(m["Male"])` (male) and
+`r f(m["Infant"])` (infant); the variances are `r f(v["Female"])`, `r f(v["Male"])` and
+`r f(v["Infant"])`. Infants are lighter, less variable and right-skewed. Males and females
+overlap heavily. Variances use divisor $n_s$ because they describe the empirical distribution.
+
+## C. Stochastic independence
+
+Independence requires $p(x,y)=p_L(x)\,p_W(y)$ for **every** cell.
+
+```{r part4_c}
+product <- outer(p_L, p_W)
+dimnames(product) <- dimnames(joint)
+kable(round(product, 4), caption = "Product of marginals")
+diff_tab <- joint - product
+kable(round(diff_tab, 4), caption = "Joint minus product")
+chisq.test(counts)
+```
+
+The condition clearly fails: for (High, High), $p(x,y)=$ `r f(joint["High","High"])` but the
+product is `r f(product["High","High"])`. We conclude that the Length and Whole weight categories
+are **dependent**, so the underlying variables are dependent too. The conclusion rests on the
+joint distribution, not on correlation. The chi-square test supports it, but it assumes the
+observations are independent, which we cannot verify.
+
+## D. Sums of independent random variables
+
+Let $S$ = Shucked weight and $V$ = Viscera weight (same units, nonnegative). We draw $S^*$ and
+$V^*$ **separately**, with replacement, so they are independent draws from the empirical marginals.
+
+```{r part4_d}
+set.seed(1110)
+B <- 100000
+s_ind <- sample(abalone$Shucked, B, replace = TRUE) +
+         sample(abalone$Viscera, B, replace = TRUE)
+s_pair <- abalone$Shucked + abalone$Viscera
+pvar <- function(z) mean((z - mean(z))^2)
+covSV <- mean(abalone$Shucked * abalone$Viscera) -
+         mean(abalone$Shucked) * mean(abalone$Viscera)
+kable(tibble(Sum = c("Original pairs", "Independent resamples"),
+             Mean = c(mean(s_pair), mean(s_ind)),
+             Variance = c(pvar(s_pair), pvar(s_ind)),
+             q95 = c(quantile(s_pair, .95), quantile(s_ind, .95))),
+      digits = 4, caption = "Paired vs independent sums")
+c(VarS_plus_VarV = pvar(abalone$Shucked) + pvar(abalone$Viscera), TwoCov = 2 * covSV)
+
+bind_rows(tibble(sum = s_pair, type = "Original pairs"),
+          tibble(sum = s_ind, type = "Independent")) %>%
+  ggplot(aes(x = sum, fill = type)) + geom_density(alpha = 0.4) +
+  labs(title = "Distribution of Shucked + Viscera", y = "Density")
+
+t_m <- c(0.5, 1, 2)
+M <- function(z, t) sapply(t, function(u) mean(exp(u * z)))
+kable(tibble(t = t_m,
+             Product_MS_MV = M(abalone$Shucked, t_m) * M(abalone$Viscera, t_m),
+             MGF_independent = M(s_ind, t_m),
+             MGF_paired = M(s_pair, t_m)),
+      digits = 4, caption = "MGF multiplication property")
+```
+
+In general $\mathrm{Var}(S+V)=\mathrm{Var}(S)+\mathrm{Var}(V)+2\,\mathrm{Cov}(S,V)$. The means
+agree (up to simulation error) because expectation is linear with or without independence. The
+paired sum has a much larger variance because $S$ and $V$ are positively associated: large values
+occur together. If $S$ and $V$ are independent,
+$$M_{S+V}(t)=E[e^{tS}e^{tV}]=E[e^{tS}]\,E[e^{tV}]=M_S(t)\,M_V(t).$$
+The simulated independent sum matches the product closely; the paired sum does not.
+
+# Part V. Limit Theorems
+
+We use $X$ = Rings, treating its empirical distribution as the population, with $\mu=$ `r f(EX)`
+and $\sigma=$ `r f(sqrt(VarX))`.
+
+## A. Markov and Chebyshev inequalities
+
+$$P(X\ge a)\le \frac{E[X]}{a}, \qquad P(|X-\mu|\ge k\sigma)\le\frac1{k^2}.$$
+
+```{r part5_a}
+mu <- EX; sigma <- sqrt(VarX); a <- 15; k <- 2
+ineq <- tibble(
+  Inequality = c("Markov: P(X >= 15)", "Chebyshev: P(|X - mu| >= 2 sigma)"),
+  Bound = c(mu / a, 1 / k^2),
+  Empirical = c(mean(x >= a), mean(abs(x - mu) >= k * sigma)))
+kable(ineq, digits = 4, caption = "Theoretical bounds vs empirical probabilities")
+```
+
+Both bounds hold, since $P(X>15)\le P(X\ge 15)$. They are far from exact because they must hold
+for **every** distribution meeting the conditions: Markov uses only the mean (and nonnegativity),
+and Chebyshev only the mean and variance. Neither uses the shape of the distribution.
+
+## B. Weak Law of Large Numbers
+
+Sampling with replacement gives independent, identically distributed draws from the empirical
+distribution. This does not imply that the original observations are independent.
+The WLLN states that for every $\varepsilon>0$, $P(|\bar X_n-\mu|>\varepsilon)\to0$.
+
+```{r part5_b}
+set.seed(2026)
+R <- 10000
+sizes <- c(10, 30, 50, 100)
+sim <- map_dfr(sizes, function(n)
+  tibble(n = n, xbar = replicate(R, mean(sample(x, n, replace = TRUE)))))
+wlln <- sim %>% group_by(n) %>%
+  summarise(mean_of_means = mean(xbar), sd_of_means = sd(xbar),
+            theoretical_sd = sigma / sqrt(first(n)),
+            P_dev_over_0.5 = mean(abs(xbar - mu) > 0.5))
+kable(wlln, digits = 4, caption = "Sample means over 10,000 repetitions")
+ggplot(sim, aes(x = xbar)) +
+  geom_histogram(bins = 50, fill = "steelblue") +
+  geom_vline(xintercept = mu, linetype = "dashed") +
+  facet_wrap(~ n, ncol = 1, labeller = label_both) +
+  labs(title = "Sample means concentrate around mu", y = "Count")
+```
+
+As $n$ goes from 10 to 100, the simulated $P(|\bar X_n-\mu|>0.5)$ falls from
+`r f(wlln$P_dev_over_0.5[1])` to `r f(wlln$P_dev_over_0.5[4])`, as the WLLN predicts.
+
+## C. Central Limit Theorem
+
+$$Z_n=\frac{\bar X_n-\mu}{\sigma/\sqrt n}\ \xrightarrow{d}\ N(0,1).$$
+
+```{r part5_c}
+sim <- sim %>% mutate(z = (xbar - mu) / (sigma / sqrt(n)))
+ggplot(sim, aes(x = z)) +
+  geom_histogram(aes(y = after_stat(density)), binwidth = 0.25, fill = "steelblue") +
+  stat_function(fun = dnorm) +
+  facet_wrap(~ n, labeller = label_both) +
+  labs(title = "Standardized sample means vs N(0,1)", y = "Density")
+
+skew <- function(z) mean((z - mean(z))^3) / sd(z)^3
+kable(sim %>% group_by(n) %>% summarise(mean_z = mean(z), sd_z = sd(z), skewness = skew(z)),
+      digits = 4, caption = "Summary of standardized means")
+
+# P(sample mean > mu + 0.5)
+clt <- sim %>% group_by(n) %>%
+  summarise(Simulated = mean(xbar > mu + 0.5)) %>%
+  mutate(Normal_approx = 1 - pnorm(0.5 / (sigma / sqrt(n))),
+         Abs_error = abs(Simulated - Normal_approx))
+kable(clt, digits = 4, caption = "P(sample mean > mu + 0.5)")
+```
+
+For $n=50$: $P(\bar X_{50}>\mu+0.5)\approx P\!\left(Z>\dfrac{0.5}{\sigma/\sqrt{50}}\right)=$
+`r f(clt$Normal_approx[3])`, compared with a simulated `r f(clt$Simulated[3])`. The standardized
+means become more symmetric and closer to normal as $n$ grows. Remaining differences come from
+skewness, the discreteness of Rings and simulation error. No continuity correction was applied.
+
+## D. Interpretation
+
+The WLLN says **where** the sample mean goes: it concentrates around $\mu$. The CLT describes
+**how it fluctuates** on the way: deviations of order $\sigma/\sqrt n$ are approximately normal,
+which allows probabilities to be approximated for a finite $n$.
+
+# Part VI. Reproducibility and References
+
+All code is shown above. Knit this file with the data in `DATA files/abalone.data`. Random seeds
+are fixed (1110 and 2026). Empirical results come from the observed data, theoretical results from
+the stated formulas and bounds, and simulation results from Parts IV-D, V-B and V-C.
+
+```{r session}
+sessionInfo()$R.version$version.string
+```
+
+**References**
+
+- Nash, W., Sellers, T., Talbot, S., Cawthorn, A., & Ford, W. (1994). *Abalone* [Dataset].
+  UCI Machine Learning Repository. https://doi.org/10.24432/C55C7W
+- R Core Team. *R: A language and environment for statistical computing*. https://www.R-project.org/
+- Wickham, H., et al. (2019). Welcome to the tidyverse. *Journal of Open Source Software*,
+  4(43), 1686. https://doi.org/10.21105/joss.01686
